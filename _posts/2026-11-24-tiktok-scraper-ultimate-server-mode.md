@@ -27,7 +27,7 @@ The other parameters:
 | `sortType` | Search and hashtag only: DEFAULT, RELEVANCE, MOST_LIKED, MOST_RECENT |
 | `dateRange` | Search and hashtag only: DEFAULT, ALL_TIME, YESTERDAY, WEEK, MONTH, THREE_MONTH, SIX_MONTH |
 
-A 200 response is always a JSON array of video objects, the same shape as the batch run's dataset items.
+A 200 response is a JSON array of video objects, the same shape as the batch run's dataset items. With `paging=true` (see [Paging](#paging-past-100-items)) it's an object with `items` and `meta` instead.
 
 Most TikTok APIs give you one endpoint per resource type. The caller then has to parse the URL, decide whether it's a video, a profile or a tag, pull out the ID or handle, and call the matching route. Short links make this worse, because you can't tell what a short link points to until you follow the redirect.
 
@@ -169,11 +169,52 @@ Errors aren't cached. A 400 for an unsupported URL could be cached as a negative
 
 The timeout is 300 s, matching Apify's limit for a server-mode request. The first request after an idle stretch can be slower because Apify has to start a container (containers stay warm for about 300 s of idle time). If your users notice the delay, measure it: log the latency of the first call after an idle period separately from warm calls and see whether the gap matters for your use.
 
+## Paging past 100 items
+
+`limit` caps one request at 100, but a profile, hashtag, music page or search can be read on page by page. Add `paging=true` to the first request and you get `{ items, meta }` instead of an array. Send `meta.nextCursor` back as `cursor` for the next page:
+
+```
+GET /videos?url=https://www.tiktok.com/@gordonramsayofficial&limit=20&paging=true
+GET /videos?cursor=<nextCursor>&limit=20
+```
+
+- Stop when `hasMore` is `false`. The cursor already holds the query, so send only `cursor` and `limit`. A different `url`, `keyword`, `location`, `sortType` or `dateRange` gets a 400.
+- `nextCursor` is encrypted, works only for your account and expires after 24 hours.
+- Profiles, hashtags, music, place pages and searches page. A single video, or the home/trending page, returns one page.
+- If `partial` is `true`, a later page failed. The items you got are complete up to that point and `nextCursor` retries from there.
+- If the charge limit is hit, the page still comes back with `chargeLimitReached: true` as long as at least one item was paid for. If nothing could be charged, you get the 402 from the table above.
+
+Here is a generator that walks the pages and stops on `hasMore: false` or a charge limit:
+
+```js
+const BASE = 'https://novi--tiktok-scraper-ultimate.apify.actor';
+const TOKEN = process.env.APIFY_TOKEN;
+
+export async function* pages(params) {
+  let query = { ...params, paging: 'true' };
+  for (;;) {
+    const res = await fetch(`${BASE}/videos?${new URLSearchParams(query)}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+      signal: AbortSignal.timeout(300_000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    const { items, meta } = await res.json();
+    yield items;
+    if (!meta.hasMore || meta.chargeLimitReached) return;
+    query = { cursor: meta.nextCursor, limit: params.limit };
+  }
+}
+```
+
+I ran it against the live Actor with a keyword and `limit: 3`, two pages, and both came back with three items.
+
+One caveat for planning. TikTok changes search results between calls, so a keyword or user search can repeat or skip items across pages, most often with `MOST_RECENT`. Every returned item is charged, so deduplicate on `aweme_id` before you store anything.
+
 ## When to use a batch run
 
 Server mode keeps each request small on purpose. A server-mode request has to finish within about 5 minutes, which is why `limit` stops at 100 and why there's one `url` per request. Switch to the normal input run when you need:
 
-- more than 100 items for a profile, hashtag or search,
+- thousands of items for a profile, hashtag or search (paging works, but a batch run gives you one dataset),
 - many URLs in a single job (you could fan out requests, but a batch run gives you one dataset and one place where failures show up),
 - `customMapFunction`, which server mode doesn't support on this Actor,
 - a stored dataset as the record of what you collected.
