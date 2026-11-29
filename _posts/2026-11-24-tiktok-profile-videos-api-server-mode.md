@@ -23,7 +23,7 @@ Give exactly one way to identify the account:
 - `userId`, e.g. `6714563164218679553`
 - `url`, a profile URL such as `https://www.tiktok.com/@nike`
 
-Then `limit`, from 2 to 100 with a default of 20. You get back a JSON array of the account's latest videos as raw TikTok aweme objects, the same shape as the batch run's dataset items. The fields I use most are `aweme_id`, `desc`, `create_time`, `author.unique_id` and the `statistics` counters (`play_count`, `digg_count`, `comment_count`, `share_count`).
+Then `limit`, from 2 to 100 with a default of 20. You get back a JSON array of the account's latest videos as raw TikTok aweme objects, the same shape as the batch run's dataset items. Add `paging=true` and you get `{ items, meta }` with a cursor for the next page instead (see [Paging back through history](#paging-back-through-history)). The fields I use most are `aweme_id`, `desc`, `create_time`, `author.unique_id` and the `statistics` counters (`play_count`, `digg_count`, `comment_count`, `share_count`).
 
 The status codes:
 
@@ -33,7 +33,7 @@ The status codes:
 | 400 | `{ "error": ... }` / `{ "errors": [...] }`, bad input | No |
 | 402 | Charge limit reached | No. Stop everything. |
 | 404 | `{ "error": "User not found or could not be resolved." }` | No. Cache it. |
-| 502 | Upstream failure | Yes, with backoff |
+| 502 | Fetch failed | Yes, with backoff |
 
 ```bash
 curl -sS -G --max-time 300 -H "Authorization: Bearer $APIFY_TOKEN" \
@@ -48,7 +48,7 @@ The endpoint has no "since" parameter. Each call returns the latest `limit` vide
 
 Take a typical influencer-marketing check: "has this creator posted the sponsored video yet?" If you poll each creator with `limit=100`, most of what you pay for is old videos you already have. The new post will be at or near the top of the list, so a small limit (the minimum is 2) answers the question for a fraction of the items. I'd split the work into two kinds of call:
 
-- A vetting call, made once per creator when they enter your pipeline. Use a large `limit` (up to 100) to get enough history for engagement stats.
+- A vetting call, made once per creator when they enter your pipeline. Use a large `limit` (up to 100 per page, more with paging) to get enough history for engagement stats.
 - Monitoring calls, made repeatedly. Use a small `limit`, compare `aweme_id`s against what you've stored, and only process the new ones.
 
 One edge case: if a creator posts more than `limit` videos between two polls, a small limit will miss some. Choose the monitoring limit based on how often you poll and how often the creator posts. A creator who posts several times a day needs a bigger limit or more frequent polls. Your own data will show you which, if you log how many of each poll's videos were new.
@@ -163,6 +163,34 @@ A few notes:
 - To check for a sponsored post, filter `new` on `desc` for the campaign hashtag or the brand handle before you notify anyone.
 - The two dicts stand in for a real store. In production I'd use a table keyed by `(creator, aweme_id)` so a duplicate insert simply fails.
 
+## Paging back through history
+
+A vetting call sometimes needs more than 100 videos. Add `paging=true` to the first request and the body becomes:
+
+```json
+{ "items": [], "meta": { "count": 50, "hasMore": true, "nextCursor": "1795121432000", "partial": false, "chargeLimitReached": false } }
+```
+
+Send `meta.nextCursor` back as `cursor` with the same creator parameter, and stop when `hasMore` is `false`. A request that carries `cursor` always gets the object shape, so you only need `paging=true` on the first call. `partial: true` means a page failed partway: what you got is complete up to that point, and `nextCursor` retries from there, which makes it safe to feed straight back into the retry path.
+
+```python
+async def vetting_history(client, params, max_videos=300, page_size=50):
+    query = {**params, "limit": page_size, "paging": "true"}
+    videos = []
+    while len(videos) < max_videos:
+        r = await client.get(f"{BASE}/posts", params=query)
+        r.raise_for_status()
+        body = r.json()
+        videos.extend(body["items"])
+        meta = body["meta"]
+        if not meta["hasMore"] or meta["chargeLimitReached"]:
+            break
+        query = {**params, "limit": page_size, "cursor": meta["nextCursor"]}
+    return videos
+```
+
+Monitoring calls don't need any of this. The newest videos are always on the first page.
+
 ## Cold starts and agents
 
 The first request after an idle stretch can be slower because Apify has to start a container (containers stay warm for about 300 s of idle time). A roster poll every 15 minutes may hit a cold container on its first request (unless other traffic kept it warm) and a warm one after that, so your latency logs may show one slow request followed by normal ones. An agent tool like "what has @x posted lately" sees whatever state the container is in when the user asks. If that matters, log first-call latency separately from warm-call latency before deciding it's a problem.
@@ -171,6 +199,6 @@ For agents I'd keep `limit` small and leave the full aweme objects out of the mo
 
 ## Limits, and when to switch to batch
 
-Each request covers one account and returns at most 100 videos. Both caps exist because a server-mode request has to finish within about 5 minutes. For a deep history pull on one creator, or a nightly sweep of hundreds of accounts where you want a dataset as the record, use the normal input run. It still works the same as before.
+Each request covers one account and returns at most 100 videos. Both caps exist because a server-mode request has to finish within about 5 minutes. For a deeper history on one creator, page with the cursor. For a nightly sweep of hundreds of accounts where you want a dataset as the record, use the normal input run. It still works the same as before.
 
 Server mode fits the high-frequency, low-volume end of the problem: vetting a creator while someone waits on the page, checking whether a post went live, answering an agent's question. Pricing is per returned item and listed on the [Store page](https://apify.com/novi/tiktok-user-api?fpr=7hce1m). The OpenAPI spec for `/posts` is on the Actor's **Server** tab in Apify Console.
