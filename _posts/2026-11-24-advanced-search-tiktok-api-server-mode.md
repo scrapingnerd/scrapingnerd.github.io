@@ -56,6 +56,8 @@ A 200 response looks like this:
   "meta": {
     "keywords": [{ "keyword": "nike", "count": 100 }],
     "limitPerKeyword": 100,
+    "hasMore": false,
+    "nextCursor": null,
     "partial": false,
     "timedOut": false,
     "chargeLimitReached": false
@@ -63,7 +65,7 @@ A 200 response looks like this:
 }
 ```
 
-The two flags call for different handling, and treating a 200 as plain success throws that information away.
+`hasMore` and `nextCursor` are for paging, which has [its own section](#paging-past-one-request) below. The flags `partial`, `timedOut` and `chargeLimitReached` call for different handling, and treating a 200 as plain success throws that information away.
 
 `partial: true, timedOut: true` means the Actor hit its internal deadline and returned what it had. The items are real and you've paid for them, so keep them. Then compare `meta.keywords[].count` against `limitPerKeyword` to see which keywords fell short and send those again in a smaller request. One caveat: a count below the limit can also mean TikTok had no more results for that keyword and time window. If a keyword comes up short again on its own, I treat that as its real total.
 
@@ -203,13 +205,60 @@ The retry pass uses chunks of 3. A timeout tells you the chunk was too heavy for
 
 Watch for duplicates. A video that matches two keywords comes back twice. You pay for both copies, so dedupe on `aweme_id` (`id` in the trimmed output) before storing. If you need to know every keyword a video matched, collect the `keyword` values per ID while you dedupe so you don't throw them away.
 
+## Paging past one request
+
+When a request has a single keyword, `meta.nextCursor` lets you read on from where it stopped, so one keyword isn't capped at 500 videos any more. Send the cursor back with `limit`:
+
+```
+GET /search?keyword=podcast&limit=100&region=US
+GET /search?cursor=<nextCursor>&limit=100
+```
+
+The cursor already holds the keyword and filters, so a request that sends `cursor` plus a different `keyword`, `region`, `sortType` or `publishTime` gets a 400. It's encrypted, works only for your own account, and expires after 24 hours. A request with several keywords returns `nextCursor: null`, because it has no single position to resume from. Page those keywords one at a time.
+
+A cursor also covers the timeout case. If a single-keyword request comes back with `partial: true` and `hasMore: true`, the cursor points to where it stopped, so you continue from there and don't resend the whole query.
+
+I wrote the loop as a generator that stops on `hasMore: false` or `chargeLimitReached`, and drops videos it has already yielded:
+
+```python
+import os
+import httpx
+
+BASE = "https://novi--advanced-search-tiktok-api.apify.actor/search"
+HEADERS = {"Authorization": f"Bearer {os.environ['APIFY_TOKEN']}"}
+
+
+def search_pages(keyword, limit=100, max_pages=5, **filters):
+    params = {"keyword": keyword, "limit": limit, **filters}
+    seen = set()
+    for _ in range(max_pages):
+        res = httpx.get(BASE, headers=HEADERS, params=params, timeout=300)
+        res.raise_for_status()
+        body = res.json()
+        meta = body["meta"]
+        fresh = [v for v in body["items"] if v["aweme_id"] not in seen]
+        seen.update(v["aweme_id"] for v in fresh)
+        yield fresh, meta
+        if meta["chargeLimitReached"] or not meta["hasMore"]:
+            return
+        params = {"cursor": meta["nextCursor"], "limit": limit}
+
+
+for videos, meta in search_pages("podcast", limit=50, region="US", max_pages=3):
+    print(len(videos), meta["hasMore"])
+```
+
+I ran this against the live Actor with `limit=30`, two pages, and both came back full with `hasMore: true`.
+
+Two things to plan for. Pages aren't a frozen snapshot, because TikTok reorders search results between calls. A video can show up on two pages, and I saw duplicates both across pages and inside one large request, so the `seen` set earns its place. And every page costs the same as any other request, per returned video. The `query-level1` charge only applies to the first page, and only when the whole search has fewer than 30 videos.
+
 ## Caching and when to stop using server mode
 
 Search results for a keyword over a `WEEK` window don't change much from one minute to the next. If several users of a dashboard or several agent turns ask about the same keyword, put a cache keyed on the full parameter set (keywords, limit, region, sortType, publishTime) in front of the client, with a TTL that fits how fresh you need the data. Every cache hit is an item you don't pay for again and a request that can't time out.
 
 I switch to a batch run when:
 
-- one keyword needs more than 500 videos, or I want `isUnlimited`,
+- one keyword needs thousands of videos (paging works, but a batch run gives you one dataset), or I want `isUnlimited`,
 - the job is scheduled and I want the dataset kept as the record of what was seen that day,
 - the keyword list is so long that the fan-out spends more effort on chunking, retries and shortfall tracking than on the data.
 
