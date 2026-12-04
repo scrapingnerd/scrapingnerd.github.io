@@ -1,0 +1,28 @@
+---
+layout: null
+permalink: /llms.txt
+---
+# {{ site.title }}
+
+> {{ site.description | strip_newlines | strip }}
+
+Tutorials, benchmarks and research notes on web scraping: TikTok, X (Twitter) and YouTube data, anti-bot systems, headless browsers, AI crawlers and data pipelines. Code examples are in Python and Node.js. Links to apify.com carry an affiliate code.
+
+## Posts
+{% for post in site.posts %}
+- [{{ post.title }}]({{ site.url }}{{ post.url }}): {{ post.description | default: post.excerpt | strip_html | strip_newlines | truncate: 300 }}{% endfor %}
+
+## Scraping tools used in the posts
+
+- [Ultimate TikTok Scraper](https://apify.com/novi/tiktok-scraper-ultimate?fpr=7hce1m): TikTok profiles, hashtags, keyword search, videos, transcripts and comments as JSON, with a Standby real-time API.
+- [Advanced Search TikTok API](https://apify.com/novi/advanced-search-tiktok-api?fpr=7hce1m): TikTok keyword search with region, publish-date and sort filters.
+- [Fast TikTok API](https://apify.com/novi/fast-tiktok-api?fpr=7hce1m): trends, hashtags, search, music, users and comments.
+- [X.com Twitter API Scraper](https://apify.com/xtdata/twitter-x-scraper?fpr=7hce1m): X (Twitter) advanced search, hashtags, profiles, lists, tweet URLs and replies without API keys.
+- [Twitter (X) Followers & Following Scraper](https://apify.com/xtdata/twitter-x-followers-following-scraper?fpr=7hce1m): follower and following lists with filters.
+- [YouTube Transcript API](https://apify.com/novi/youtube-transcript-api?fpr=7hce1m): timestamped transcripts and video metadata for RAG and LLM pipelines.
+- [YouTube Comments Scraper](https://apify.com/novi/youtube-comments-scraper?fpr=7hce1m): comments and reply threads from videos and Shorts.
+
+## Optional
+
+- [All tools]({{ site.url }}/tools/): the full list of Apify Actors referenced on this blog
+- [RSS feed]({{ site.url }}/feed.xml)
