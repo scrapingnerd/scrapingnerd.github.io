@@ -17,10 +17,10 @@ This is a data engineering problem. This post walks through the Python implement
 Install the three packages required. Nothing more.
 
 ```bash
-pip install pandas apify openpyxl
+pip install pandas "apify-client>=3" openpyxl
 ```
 
-* **`apify`**: The official SDK for the Apify REST API.
+* **`apify-client`**: The official client for the Apify REST API.
 * **`pandas`**: DataFrame operations and JSON normalization.
 * **`openpyxl`**: Excel write engine used by Pandas.
 
@@ -58,8 +58,8 @@ for query in queries:
             "keyword": query,
             "limit": 10
         })
-        dataset_ids.append((query, run['defaultDatasetId']))
-        print(f"  → Dataset: {run['defaultDatasetId']}")
+        dataset_ids.append((query, run.default_dataset_id))
+        print(f"  → Dataset: {run.default_dataset_id}")
     except Exception as e:
         print(f"  ✗ Failed ({query}): {e}")
 ```
@@ -101,7 +101,7 @@ The `index=False` argument drops Pandas' default integer index—without it, Exc
 ## 3. Full Script
 
 ```python
-# Prerequisites: pip install pandas apify openpyxl
+# Prerequisites: pip install pandas "apify-client>=3" openpyxl
 
 import pandas as pd
 from apify_client import ApifyClient
@@ -121,8 +121,8 @@ for query in queries:
     print(f"Triggering Run: query='{query}'...")
     try:
         run = client.actor(ACTOR_ID).call(run_input={"type": "SEARCH", "keyword": query, "limit": 10})
-        dataset_ids.append((query, run['defaultDatasetId']))
-        print(f"  → Dataset ID: {run['defaultDatasetId']}")
+        dataset_ids.append((query, run.default_dataset_id))
+        print(f"  → Dataset ID: {run.default_dataset_id}")
     except Exception as e:
         print(f"  ✗ Actor error ({query}): {e}")
 

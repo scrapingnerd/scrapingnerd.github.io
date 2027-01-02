@@ -20,7 +20,7 @@ This is Part 1 of our pipeline architecture series. (See the [Architecture Overv
 We rely on the official Apify SDK to manage API requests and dataset pagination to Apify's infrastructure.
 
 ```bash
-pip install apify-client python-dotenv
+pip install "apify-client>=3" python-dotenv
 ```
 
 Store your `APIFY_TOKEN` securely in environment variables or a `.env` file. Never hardcode access tokens in version control.
@@ -111,7 +111,7 @@ def fetch_datasets():
         run = client.actor(ACTOR_ID).call(run_input=payload)
         
         # Paginate through the associated dataset
-        items_iterator = client.dataset(run["defaultDatasetId"]).iterate_items()
+        items_iterator = client.dataset(run.default_dataset_id).iterate_items()
         
         for item in items_iterator:
             normalized_results.append(normalize_payload(item, payload['keyword']))

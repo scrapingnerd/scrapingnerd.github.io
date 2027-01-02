@@ -41,6 +41,7 @@ The actor supports both directions in one run (`getFollowers`, `getFollowing`), 
 
 ```python
 from collections import defaultdict
+# pip install "apify-client>=3"
 from apify_client import ApifyClient
 import os
 
@@ -52,7 +53,7 @@ def followers(handles, n):
         "usernames": handles, "getFollowers": True, "maxItems": n,
     })
     by_source = defaultdict(set)
-    for row in client.dataset(run["defaultDatasetId"]).iterate_items():
+    for row in client.dataset(run.default_dataset_id).iterate_items():
         by_source[row["sourceUser"]].add(row["id"])
     return by_source
 
